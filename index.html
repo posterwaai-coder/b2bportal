@@ -324,6 +324,7 @@
       <button class="dl-btn" onclick="downloadExcel()">⬇ Download Order Sheet</button>
       <button class="new-order-btn" onclick="resetAndGoStore()">Browse More Posters</button>
     </div>
+    <div class="sending-note" id="orderNoNote"></div>
     <div class="sending-note" id="sendingNote"></div>
   </div>
 </div>
@@ -420,6 +421,7 @@ function loaderDone() {
 
 // ── CONFIG ────────────────────────────────────────────────────────────────────
 const CATALOG_API                  = 'https://catalog-production-1a5fe42a.up.railway.app';
+const CRM_API                      = 'https://crm-production-3be23d56.up.railway.app'; // Posterwa B2B CRM (orders + invoices)
 const EMAILJS_PUBLIC_KEY           = 'e_4rILdmqc48SJ5Kw';
 const EMAILJS_SERVICE_ID           = 'service_wi071qz';
 const EMAILJS_TEAM_TEMPLATE_ID     = 'template_14pb9hf';
@@ -876,6 +878,13 @@ function placeOrder(){
   Object.values(cart).forEach(e=>{sizesFor(e.kind).forEach(s=>{if((e.sizes[s.key]||0)>0)items.push({sku:lineSku(e.sku,s.key),design:e.sku,category:(products[e.sku]||{}).cat||'',type:s.label,dim:s.dim,qty:e.sizes[s.key]});});});
   if(!items.length){alert('Cart is empty.');return;}
   lastOrder={customer:{name,phone,email,address:fullAddress,street,city,state,pin,country,note},items,date:new Date().toLocaleString('en-IN')};
+  // Save the order in the CRM. Never blocks the emails: gives up after 8 seconds.
+  const crmP=Promise.race([
+    fetch(CRM_API+'/api/public/orders',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(lastOrder)})
+      .then(r=>r.ok?r.json():{}).then(d=>(d&&d.order_no)||''),
+    new Promise(r=>setTimeout(()=>r(''),8000))
+  ]).catch(()=>'');
+  crmP.then(no=>{const n=document.getElementById('orderNoNote');if(n)n.textContent=no?'Your order number: '+no:'';});
   const xlsxB64=buildExcelBase64(lastOrder);
   const fn='Posterwa_Order_'+name.replace(/\s+/g,'_')+'_'+new Date().toISOString().slice(0,10)+'.xlsx';
   // Order is placed: empty the saved cart, keep contact/address for next time (drop the one-off note).
@@ -890,20 +899,20 @@ function placeOrder(){
   const blob=new Blob([bytes],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
   const fd=new FormData();fd.append('file',blob,fn);
   function sendTeam(link){
-    emailjs.send(EMAILJS_SERVICE_ID,EMAILJS_TEAM_TEMPLATE_ID,{
+    crmP.then(orderNo=>emailjs.send(EMAILJS_SERVICE_ID,EMAILJS_TEAM_TEMPLATE_ID,{order_no:orderNo||'(not saved in CRM)',
       to_email:'Posterwaai@gmail.com',cc_emails:'contact@posterwa.com, kkbkkb4@gmail.com',
       customer_name:c.name,customer_phone:c.phone,customer_email:c.email,
       customer_address:c.address,customer_note:c.note||'None',
       order_date:lastOrder.date,order_items:iLines,order_total:String(total),excel_link:link
-    }).catch(e=>console.error('Team email:',e));
+    })).catch(e=>console.error('Team email:',e));
   }
   fetch('https://file.io/?expires=14d',{method:'POST',body:fd})
     .then(r=>r.json()).then(d=>sendTeam(d&&d.link?'Download: '+d.link:'Upload failed'))
     .catch(()=>sendTeam('Upload failed'));
-  emailjs.send(EMAILJS_SERVICE_ID,EMAILJS_CUSTOMER_TEMPLATE_ID,{
+  crmP.then(orderNo=>emailjs.send(EMAILJS_SERVICE_ID,EMAILJS_CUSTOMER_TEMPLATE_ID,{order_no:orderNo,
     to_email:c.email,to_name:c.name,customer_phone:c.phone,customer_address:c.address,
     order_items:iLines,order_total:String(total),order_date:lastOrder.date
-  }).then(()=>{const n=document.getElementById('sendingNote');if(n)n.textContent='✓ Confirmation sent to '+c.email;})
+  })).then(()=>{const n=document.getElementById('sendingNote');if(n)n.textContent='✓ Confirmation sent to '+c.email;})
     .catch(()=>{const n=document.getElementById('sendingNote');if(n)n.textContent='Order placed!';});
 }
 
@@ -942,6 +951,7 @@ function showView(name){
 function resetAndGoStore(){
   cart={};lastOrder=null;saveCart();syncUI();
   document.getElementById('sendingNote').textContent='';
+  document.getElementById('orderNoNote').textContent='';
   clearSearch();showView('store');
 }
 </script>
