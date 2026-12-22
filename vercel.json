@@ -1,0 +1,6 @@
+{
+  "rewrites": [
+    { "source": "/", "destination": "https://crm-production-3be23d56.up.railway.app/" },
+    { "source": "/:path*", "destination": "https://crm-production-3be23d56.up.railway.app/:path*" }
+  ]
+}
